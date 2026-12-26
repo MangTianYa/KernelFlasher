@@ -1,74 +1,67 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.devtools.ksp)
-    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
 
 android {
-    compileSdk 34
+    compileSdk 37
+    buildToolsVersion "37.0.0"
 
     defaultConfig {
         applicationId "com.github.capntrips.kernelflasher"
         minSdk 29
-        targetSdk 34
-        versionCode 20
-        versionName "1.0.0-alpha20"
+        targetSdk 37
+        versionCode 21
+        versionName "1.0.0-alpha21"
 
-        javaCompileOptions {
-            annotationProcessorOptions {
-                arguments += [
-                    "room.schemaLocation": "$projectDir/schemas".toString(),
-                    "room.incremental": "true"
-                ]
-            }
-        }
         ndk {
-            //noinspection ChromeOsAbiSupport
-            abiFilters = ['armeabi-v7a', 'arm64-v8a']
+            abiFilters = ['arm64-v8a']
         }
         vectorDrawables {
             useSupportLibrary true
         }
     }
+    signingConfigs {
+        release {
+            def keystorePath = System.getenv("KEYSTORE_PATH")
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
-        }
-    }
-    sourceSets {
-        main {
-            jniLibs.srcDirs = ['src/main/jniLibs']
+            if (System.getenv("KEYSTORE_PATH")) {
+                signingConfig signingConfigs.release
+            }
         }
     }
     buildFeatures {
         aidl true
+        compose true
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = '17'
-    }
-    buildFeatures {
-        compose true
-    }
-    composeOptions {
-        kotlinCompilerExtensionVersion libs.versions.compose.compiler.get()
-    }
-    packagingOptions {
+    packaging {
         resources {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'
         }
         jniLibs {
-            useLegacyPackaging true
+            useLegacyPackaging = false
         }
     }
     namespace 'com.github.capntrips.kernelflasher'
 }
 
 dependencies {
+    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.compose.material)
@@ -80,14 +73,10 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)
-    implementation(libs.androidx.room.runtime)
-    annotationProcessor(libs.androidx.room.compiler)
-    ksp(libs.androidx.room.compiler)
     implementation(libs.libsu.core)
     implementation(libs.libsu.io)
     implementation(libs.libsu.nio)
     implementation(libs.libsu.service)
     implementation(libs.material)
-    implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
 }

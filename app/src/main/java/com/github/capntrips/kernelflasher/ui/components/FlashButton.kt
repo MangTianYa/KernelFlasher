@@ -11,8 +11,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.ExperimentalUnitApi
@@ -31,12 +29,11 @@ fun FlashButton(
     callback: (uri: Uri) -> Unit
 ) {
     val mainActivity = LocalContext.current as MainActivity
-    val result = remember { mutableStateOf<Uri?>(null) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
-        result.value = it
-        if (it == null) {
-            mainActivity.isAwaitingResult = false
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && mainActivity.isAwaitingResult) {
+            callback.invoke(uri)
         }
+        mainActivity.isAwaitingResult = false
     }
     OutlinedButton(
         modifier = Modifier
@@ -48,11 +45,5 @@ fun FlashButton(
         }
     ) {
         Text(buttonText)
-    }
-    result.value?.let {uri ->
-        if (mainActivity.isAwaitingResult) {
-            callback.invoke(uri)
-        }
-        mainActivity.isAwaitingResult = false
     }
 }

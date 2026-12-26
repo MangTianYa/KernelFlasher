@@ -134,20 +134,18 @@ fun ColumnScope.SlotFlashContent(
         ) {
             AnimatedVisibility(!viewModel.isRefreshing && viewModel.wasFlashSuccess != null) {
                 Column {
-                    if (navController.currentDestination!!.route!!.contains("ak3")) {
-                        OutlinedButton(
-                            modifier = Modifier
-                                .fillMaxWidth(),
-                            shape = RoundedCornerShape(4.dp),
-                            onClick = { viewModel.saveLog(context) }
-                        ) {
-                            if (navController.currentDestination!!.route!!.contains("ak3")) {
-                                Text(stringResource(R.string.save_ak3_log))
-                            } else if (navController.currentDestination!!.route!!.endsWith("/backup/backup")) {
-                                Text(stringResource(R.string.save_backup_log))
-                            } else {
-                                Text(stringResource(R.string.save_flash_log))
-                            }
+                    OutlinedButton(
+                        modifier = Modifier
+                            .fillMaxWidth(),
+                        shape = RoundedCornerShape(4.dp),
+                        onClick = { viewModel.saveLog(context) }
+                    ) {
+                        if (navController.currentDestination!!.route!!.contains("ak3")) {
+                            Text(stringResource(R.string.save_ak3_log))
+                        } else if (navController.currentDestination!!.route!!.endsWith("/backup/backup")) {
+                            Text(stringResource(R.string.save_backup_log))
+                        } else {
+                            Text(stringResource(R.string.save_flash_log))
                         }
                     }
                     if (navController.currentDestination!!.route!!.contains("ak3")) {

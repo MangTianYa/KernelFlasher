@@ -31,6 +31,7 @@ object PartitionUtil {
 
     fun init(context: Context, fileSystemManager: FileSystemManager) {
         this.fileSystemManager = fileSystemManager
+        AvailablePartitions.clear()
         val fstabEntry = findPartitionFstabEntry(context, "boot")
         if (fstabEntry != null) {
             bootParent = File(fstabEntry.blkDevice).parentFile
@@ -77,7 +78,7 @@ object PartitionUtil {
             val physicalDevice = fileSystemManager!!.getFile("/dev/block/by-name/$partitionName$slotSuffix")
             val logicalDevice = fileSystemManager!!.getFile("/dev/block/mapper/$partitionName$slotSuffix")
             if (siblingDevice?.exists() == true) {
-                blockDevice = physicalDevice
+                blockDevice = siblingDevice
             } else if (physicalDevice.exists()) {
                 blockDevice = physicalDevice
             } else if (logicalDevice.exists()) {
@@ -95,13 +96,13 @@ object PartitionUtil {
     }
 
     fun flashBlockDevice(image: ExtendedFile, blockDevice: ExtendedFile, hashAlgorithm: String): String {
-        val partitionSize = Shell.cmd("wc -c < $blockDevice").exec().out[0].toUInt()
-        val imageSize = Shell.cmd("wc -c < $image").exec().out[0].toUInt()
+        val partitionSize = Shell.cmd("wc -c < '$blockDevice'").exec().out[0].trim().toULong()
+        val imageSize = Shell.cmd("wc -c < '$image'").exec().out[0].trim().toULong()
         if (partitionSize < imageSize) {
             throw Error("Partition ${blockDevice.name} is smaller than image")
         }
         if (partitionSize > imageSize) {
-            Shell.cmd("dd bs=4096 if=/dev/zero of=$blockDevice").exec()
+            Shell.cmd("dd bs=4096 if=/dev/zero of='$blockDevice'").exec()
         }
         val messageDigest = MessageDigest.getInstance(hashAlgorithm)
         image.newInputStream().use { inputStream ->
@@ -116,7 +117,7 @@ object PartitionUtil {
 
     @Suppress("SameParameterValue")
     fun flashLogicalPartition(context: Context, image: ExtendedFile, blockDevice: ExtendedFile, partitionName: String, slotSuffix: String, hashAlgorithm: String, addMessage: (message: String) -> Unit): String {
-        val sourceFileSize = Shell.cmd("wc -c < $image").exec().out[0].toUInt()
+        val sourceFileSize = Shell.cmd("wc -c < '$image'").exec().out[0].trim().toULong()
         val lptools = File(context.filesDir, "lptools_static")
         Shell.cmd("$lptools remove ${partitionName}_kf").exec()
         if (Shell.cmd("$lptools create ${partitionName}_kf $sourceFileSize").exec().isSuccess) {
@@ -146,7 +147,7 @@ object PartitionUtil {
                     }
                 }
                 if (Shell.cmd("$lptools unmap $partitionName$slotSuffix").exec().isSuccess) {
-                    if (Shell.cmd("$lptools resize $partitionName$slotSuffix \$(wc -c < $image)").exec().isSuccess) {
+                    if (Shell.cmd("$lptools resize $partitionName$slotSuffix \$(wc -c < '$image')").exec().isSuccess) {
                         if (Shell.cmd("$lptools map $partitionName$slotSuffix").exec().isSuccess) {
                             val hash = flashBlockDevice(image, blockDevice, hashAlgorithm)
                             if (Shell.cmd("$httools mount $partitionName").exec().isSuccess) {

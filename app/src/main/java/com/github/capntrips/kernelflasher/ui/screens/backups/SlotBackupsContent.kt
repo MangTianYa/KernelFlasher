@@ -69,7 +69,7 @@ fun ColumnScope.SlotBackupsContent(
                 if (currentBackup.type == "raw") {
                     DataRow(
                         label = stringResource(R.string.boot_sha1),
-                        value = currentBackup.bootSha1!!.substring(0, 8),
+                        value = currentBackup.bootSha1.orEmpty().take(8),
                         valueStyle = MaterialTheme.typography.titleSmall.copy(
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Medium
@@ -84,7 +84,7 @@ fun ColumnScope.SlotBackupsContent(
                                 if (hash != null) {
                                     DataRow(
                                         label = partitionName,
-                                        value = hash.substring(0, 8),
+                                        value = hash.take(8),
                                         valueStyle = MaterialTheme.typography.titleSmall.copy(
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Medium
@@ -100,32 +100,30 @@ fun ColumnScope.SlotBackupsContent(
             AnimatedVisibility(!slotViewModel.isRefreshing) {
                 Column {
                     Spacer(Modifier.height(5.dp))
-                    if (slotViewModel.isActive) {
-                        if (currentBackup.type == "raw") {
-                            OutlinedButton(
-                                modifier = Modifier
-                                    .fillMaxWidth(),
-                                shape = RoundedCornerShape(4.dp),
-                                onClick = {
-                                    navController.navigate("slot$slotSuffix/backups/${backupsViewModel.currentBackup!!}/restore")
-                                }
-                            ) {
-                                Text(stringResource(R.string.restore))
+                    if (currentBackup.type == "raw") {
+                        OutlinedButton(
+                            modifier = Modifier
+                                .fillMaxWidth(),
+                            shape = RoundedCornerShape(4.dp),
+                            onClick = {
+                                navController.navigate("slot$slotSuffix/backups/${backupsViewModel.currentBackup!!}/restore")
                             }
-                        } else if (currentBackup.type == "ak3") {
-                            OutlinedButton(
-                                modifier = Modifier
-                                    .fillMaxWidth(),
-                                shape = RoundedCornerShape(4.dp),
-                                onClick = {
-                                    slotViewModel.flashAk3(context, backupsViewModel.currentBackup!!, currentBackup.filename!!)
-                                    navController.navigate("slot$slotSuffix/backups/${backupsViewModel.currentBackup!!}/flash/ak3") {
-                                        popUpTo("slot$slotSuffix")
-                                    }
+                        ) {
+                            Text(stringResource(R.string.restore))
+                        }
+                    } else if (currentBackup.type == "ak3") {
+                        OutlinedButton(
+                            modifier = Modifier
+                                .fillMaxWidth(),
+                            shape = RoundedCornerShape(4.dp),
+                            onClick = {
+                                slotViewModel.flashAk3(context, backupsViewModel.currentBackup!!, currentBackup.filename!!)
+                                navController.navigate("slot$slotSuffix/backups/${backupsViewModel.currentBackup!!}/flash/ak3") {
+                                    popUpTo("slot$slotSuffix")
                                 }
-                            ) {
-                                Text(stringResource(R.string.flash))
                             }
+                        ) {
+                            Text(stringResource(R.string.flash))
                         }
                     }
                     OutlinedButton(

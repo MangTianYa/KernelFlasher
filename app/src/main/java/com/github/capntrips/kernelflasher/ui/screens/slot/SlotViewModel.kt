@@ -60,6 +60,8 @@ class SlotViewModel(
     private val _wasFlashSuccess: MutableState<Boolean?> = mutableStateOf(null)
     private val _backupPartitions: SnapshotStateMap<String, Boolean> = mutableStateMapOf()
     private var wasSlotReset: Boolean = false
+    private var originalSlotSuffix: String? = null
+    private var originalSlot: String? = null
     private var flashUri: Uri? = null
     private var flashFilename: String? = null
     private val hashAlgorithm: String = "SHA-256"
@@ -91,11 +93,15 @@ class SlotViewModel(
         if (!isActive) {
             inInit = true
         }
+        _error = null
 
         val magiskboot = File(context.filesDir, "magiskboot")
-        Shell.cmd("$magiskboot unpack $boot").exec()
+        Shell.cmd("cd ${context.filesDir}").exec()
+        val bootUnpack = Shell.cmd("$magiskboot unpack $boot").exec()
+        Log.d(TAG, "Slot $slotSuffix: unpack boot($boot) code=${bootUnpack.code}")
         if (initBoot != null) {
-            Shell.cmd("$magiskboot unpack $initBoot").exec()
+            val initBootUnpack = Shell.cmd("$magiskboot unpack $initBoot").exec()
+            Log.d(TAG, "Slot $slotSuffix: unpack initBoot($initBoot) code=${initBootUnpack.code}")
         }
 
         val ramdisk = File(context.filesDir, "ramdisk.cpio")
@@ -117,16 +123,27 @@ class SlotViewModel(
         }
 
         if (ramdisk.exists()) {
-            when (Shell.cmd("$magiskboot cpio ramdisk.cpio test").exec().code) {
-                0 -> _sha1 = Shell.cmd("$magiskboot sha1 $boot").exec().out.firstOrNull()
-                1 -> _sha1 = Shell.cmd("$magiskboot cpio ramdisk.cpio sha1").exec().out.firstOrNull()
-                else -> log(context, "Invalid ramdisk in boot.img", shouldThrow = true)
+            val cpioTestCode = Shell.cmd("$magiskboot cpio ramdisk.cpio test").exec().code
+            Log.d(TAG, "Slot $slotSuffix: ramdisk exists, cpio test code=$cpioTestCode")
+            _sha1 = when (cpioTestCode) {
+                0 -> Shell.cmd("$magiskboot sha1 $boot").exec().out.firstOrNull()
+                1 -> Shell.cmd("$magiskboot cpio ramdisk.cpio sha1").exec().out.firstOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: Shell.cmd("$magiskboot sha1 $boot").exec().out.firstOrNull()
+                else -> {
+                    // Non-Magisk patched ramdisk (e.g., KernelSU LKM, APatch, or custom ramdisk)
+                    Shell.cmd("$magiskboot sha1 $boot").exec().out.firstOrNull()
+                }
             }
         } else if (kernel.exists()) {
             _sha1 = Shell.cmd("$magiskboot sha1 $boot").exec().out.firstOrNull()
         } else {
             log(context, "Invalid boot.img, no ramdisk or kernel found", shouldThrow = true)
         }
+        if (_error == null && _sha1.isNullOrBlank()) {
+            log(context, "Invalid ramdisk in boot.img", shouldThrow = true)
+        }
+        Log.d(TAG, "Slot $slotSuffix: sha1=$_sha1, hasVendorDlkm=$hasVendorDlkm, error=$_error")
         Shell.cmd("$magiskboot cleanup").exec()
 
         PartitionUtil.AvailablePartitions.forEach { partitionName ->
@@ -146,7 +163,7 @@ class SlotViewModel(
             } catch (e: Exception) {
                 withContext (Dispatchers.Main) {
                     Log.e(TAG, e.message, e)
-                    navController.navigate("error/${e.message}") {
+                    navController.navigate("error/${Uri.encode(e.message ?: "Unknown error")}") {
                         popUpTo("main")
                     }
                 }
@@ -217,23 +234,26 @@ class SlotViewModel(
     fun saveLog(context: Context) {
         launch {
             val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd--HH-mm"))
-            val logName = if (navController.currentDestination!!.route!!.contains("ak3")) {
+            val route = navController.currentDestination?.route.orEmpty()
+            val logName = if (route.contains("ak3")) {
                 "ak3"
-            } else if (navController.currentDestination!!.route!!.endsWith("/backup")) {
+            } else if (route.endsWith("/backup/backup")) {
                 "backup"
             } else {
                 "flash"
             }
-            val log = File("/sdcard/Download/$logName-log--$now.log")
-            if (navController.currentDestination!!.route!!.contains("ak3")) {
-                log.writeText(flashOutput.filter { !it.matches("""progress [\d.]* [\d.]*""".toRegex()) }.joinToString("\n").replace("""ui_print (.*)\n {6}ui_print""".toRegex(), "$1"))
+            val logPath = "/sdcard/Download/$logName-log--$now.log"
+            val log = fileSystemManager.getFile(logPath)
+            val content = if (route.contains("ak3")) {
+                flashOutput.filter { !it.matches("""progress [\d.]* [\d.]*""".toRegex()) }.joinToString("\n").replace("""ui_print (.*)\n {6}ui_print""".toRegex(), "$1")
             } else {
-                log.writeText(flashOutput.joinToString("\n"))
+                flashOutput.joinToString("\n")
             }
+            log.outputStream().use { it.write(content.toByteArray(Charsets.UTF_8)) }
             if (log.exists()) {
-                log(context, "Saved $logName log to $log")
+                log(context, "Saved $logName log to $logPath")
             } else {
-                log(context, "Failed to save $log", shouldThrow = true)
+                log(context, "Failed to save $logPath", shouldThrow = true)
             }
         }
     }
@@ -241,6 +261,7 @@ class SlotViewModel(
     @Suppress("FunctionName", "SameParameterValue")
     private fun _getKernel(context: Context) {
         val magiskboot = File(context.filesDir, "magiskboot")
+        Shell.cmd("cd ${context.filesDir}").exec()
         Shell.cmd("$magiskboot unpack $boot").exec()
         if (initBoot != null) {
             Shell.cmd("$magiskboot unpack $initBoot").exec()
@@ -392,7 +413,7 @@ class SlotViewModel(
                 log(context, "No partitions saved", shouldThrow = true)
             }
             val jsonFile = backupDir.getChildFile("backup.json")
-            val backup = Backup(now, "raw", currentKernelVersion!!, sha1, null, hashes, hashAlgorithm)
+            val backup = Backup(now, "raw", currentKernelVersion ?: "unknown", sha1, null, hashes, hashAlgorithm)
             val indentedJson = Json { prettyPrint = true }
             jsonFile.outputStream().use { it.write(indentedJson.encodeToString(backup).toByteArray(Charsets.UTF_8)) }
             _backups[now] = backup
@@ -409,7 +430,7 @@ class SlotViewModel(
                 val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd--HH-mm"))
                 val backupDir = createBackupDir(context, now)
                 val jsonFile = backupDir.getChildFile("backup.json")
-                val backup = Backup(now, "ak3", kernelVersion!!, null, flashFilename)
+                val backup = Backup(now, "ak3", kernelVersion ?: "unknown", null, flashFilename)
                 val indentedJson = Json { prettyPrint = true }
                 jsonFile.outputStream().use { it.write(indentedJson.encodeToString(backup).toByteArray(Charsets.UTF_8)) }
                 val destination = backupDir.getChildFile(flashFilename!!)
@@ -428,11 +449,49 @@ class SlotViewModel(
         }
     }
 
-    private fun resetSlot() {
-        val activeSlotSuffix = Shell.cmd("getprop ro.boot.slot_suffix").exec().out[0]
-        val newSlot = if (activeSlotSuffix == "_a") "_b" else "_a"
-        Shell.cmd("magisk resetprop -n ro.boot.slot_suffix $newSlot").exec()
-        wasSlotReset = !wasSlotReset
+    private fun runResetprop(prop: String, value: String) {
+        Shell.cmd(
+            "if command -v magisk >/dev/null 2>&1; then magisk resetprop -n $prop $value; " +
+                "elif command -v resetprop >/dev/null 2>&1; then resetprop -n $prop $value; " +
+                "elif [ -x /data/adb/ksu/bin/resetprop ]; then /data/adb/ksu/bin/resetprop -n $prop $value; " +
+                "elif [ -x /data/adb/ap/bin/resetprop ]; then /data/adb/ap/bin/resetprop -n $prop $value; " +
+                "elif [ -x /data/adb/magisk/magisk ]; then /data/adb/magisk/magisk resetprop -n $prop $value; " +
+                "elif [ -x /debug_ramdisk/magisk ]; then /debug_ramdisk/magisk resetprop -n $prop $value; fi"
+        ).exec()
+    }
+
+    private fun switchToTargetSlot(context: Context) {
+        val currentSuffix = Shell.cmd("getprop ro.boot.slot_suffix").exec().out.firstOrNull().orEmpty()
+        if (currentSuffix == slotSuffix) {
+            return
+        }
+        originalSlotSuffix = currentSuffix
+        val currentSlot = Shell.cmd("getprop ro.boot.slot").exec().out.firstOrNull().orEmpty()
+        originalSlot = currentSlot.ifEmpty { null }
+
+        runResetprop("ro.boot.slot_suffix", slotSuffix)
+        if (originalSlot != null) {
+            runResetprop("ro.boot.slot", slotSuffix.removePrefix("_"))
+        }
+
+        val updatedSuffix = Shell.cmd("getprop ro.boot.slot_suffix").exec().out.firstOrNull().orEmpty()
+        if (updatedSuffix != slotSuffix) {
+            restoreOriginalSlot()
+            log(context, "Failed to switch slot property to $slotSuffix (resetprop unavailable)", shouldThrow = true)
+        }
+        wasSlotReset = true
+    }
+
+    private fun restoreOriginalSlot() {
+        originalSlotSuffix?.let { origSuffix ->
+            runResetprop("ro.boot.slot_suffix", origSuffix)
+        }
+        originalSlot?.let { origSlot ->
+            runResetprop("ro.boot.slot", origSlot)
+        }
+        originalSlotSuffix = null
+        originalSlot = null
+        wasSlotReset = false
     }
 
     @Suppress("FunctionName")
@@ -458,10 +517,29 @@ class SlotViewModel(
         }
     }
 
+    private fun sanitizeFilename(rawName: String?, fallback: String = "ak3.zip"): String {
+        val base = rawName?.let { File(it).name }?.trim().orEmpty()
+        val sanitized = base.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        if (sanitized.isEmpty() || sanitized == "." || sanitized == ".." || sanitized.startsWith("..")) {
+            return fallback
+        }
+        return sanitized
+    }
+
+    private fun resolveSafeFileInDir(dir: File, filename: String): File {
+        val canonicalDir = dir.canonicalFile
+        val target = File(canonicalDir, filename).canonicalFile
+        if (target.parentFile != canonicalDir) {
+            throw SecurityException("Invalid filename: $filename")
+        }
+        return target
+    }
+
     @Suppress("FunctionName")
     private fun _copyFile(context: Context, currentBackup: String, filename: String) {
         flashUri = null
-        flashFilename = filename
+        val safeFilename = sanitizeFilename(filename)
+        flashFilename = safeFilename
         @SuppressLint("SdCardPath")
         val externalDir = File("/sdcard/KernelFlasher")
         val backupsDir = fileSystemManager.getFile("$externalDir/backups")
@@ -469,8 +547,8 @@ class SlotViewModel(
         if (!backupDir.exists()) {
             log(context, "Backup $currentBackup does not exists", shouldThrow = true)
         }
-        val source = backupDir.getChildFile(flashFilename!!)
-        val zip = File(context.filesDir, flashFilename!!)
+        val source = backupDir.getChildFile(File(filename).name)
+        val zip = resolveSafeFileInDir(context.filesDir, safeFilename)
         source.newInputStream().use { inputStream ->
             zip.outputStream().use { outputStream ->
                 inputStream.copyTo(outputStream)
@@ -481,13 +559,16 @@ class SlotViewModel(
     @Suppress("FunctionName")
     private fun _copyFile(context: Context, uri: Uri) {
         flashUri = uri
-        flashFilename = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val rawName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null
             val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (name < 0) return@use null
             return@use cursor.getString(name)
-        } ?: "ak3.zip"
+        }
+        val safeFilename = sanitizeFilename(rawName, "ak3.zip")
+        flashFilename = safeFilename
         val source = context.contentResolver.openInputStream(uri)
-        val file = File(context.filesDir, flashFilename!!)
+        val file = resolveSafeFileInDir(context.filesDir, safeFilename)
         source.use { inputStream ->
             file.outputStream().use { outputStream ->
                 inputStream?.copyTo(outputStream)
@@ -497,17 +578,23 @@ class SlotViewModel(
 
     @Suppress("FunctionName")
     private suspend fun _flashAk3(context: Context) {
-        if (!isActive) {
-            resetSlot()
-        }
-        val zip = File(context.filesDir.canonicalPath, flashFilename!!)
+        val zip = resolveSafeFileInDir(context.filesDir, flashFilename!!)
         _checkZip(context, zip)
         try {
+            if (!isActive) {
+                switchToTargetSlot(context)
+            }
             if (zip.exists()) {
                 _wasFlashSuccess.value = false
                 val files = File(context.filesDir.canonicalPath)
                 val flashScript = File(files, "flash_ak3.sh")
-                val result = Shell.Builder.create().setFlags(Shell.FLAG_MOUNT_MASTER or Shell.FLAG_REDIRECT_STDERR).build().newJob().add("F=$files Z=\"$zip\" /system/bin/sh $flashScript").to(flashOutput).exec()
+                val result = Shell.Builder.create()
+                    .setFlags(Shell.FLAG_MOUNT_MASTER)
+                    .build()
+                    .newJob()
+                    .add("F='$files' Z='$zip' /system/bin/sh '$flashScript'")
+                    .to(flashOutput, flashOutput)
+                    .exec()
                 if (result.isSuccess) {
                     log(context, "Kernel flashed successfully")
                     _wasFlashSuccess.value = true
@@ -524,7 +611,7 @@ class SlotViewModel(
         } finally {
             uiPrint("")
             if (wasSlotReset) {
-                resetSlot()
+                restoreOriginalSlot()
             }
         }
     }
@@ -550,18 +637,19 @@ class SlotViewModel(
             _clearFlash()
             addMessage("Copying image ...")
             _copyFile(context, uri)
-            if (!isActive) {
-                resetSlot()
-            }
             val image = fileSystemManager.getFile(context.filesDir, flashFilename!!)
             try {
                 if (image.exists()) {
                     addMessage("Copied $flashFilename")
                     _wasFlashSuccess.value = false
                     addMessage("Flashing $flashFilename to $partitionName ...")
+                    val isLogical = PartitionUtil.isPartitionLogical(context, partitionName)
+                    if (!isActive && isLogical) {
+                        switchToTargetSlot(context)
+                    }
                     val blockDevice = PartitionUtil.findPartitionBlockDevice(context, partitionName, slotSuffix)
                     if (blockDevice != null && blockDevice.exists()) {
-                        if (PartitionUtil.isPartitionLogical(context, partitionName)) {
+                        if (isLogical) {
                             PartitionUtil.flashLogicalPartition(context, image, blockDevice, partitionName, slotSuffix, hashAlgorithm) { message ->
                                 addMessage(message)
                             }
@@ -585,7 +673,7 @@ class SlotViewModel(
             } finally {
                 addMessage("")
                 if (wasSlotReset) {
-                    resetSlot()
+                    restoreOriginalSlot()
                 }
             }
         }

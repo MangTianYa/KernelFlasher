@@ -99,7 +99,8 @@ fun Modifier.scrollbar(
 
     val alpha by animateFloatAsState(
         targetValue = targetAlpha,
-        animationSpec = tween(delayMillis = delay, durationMillis = duration)
+        animationSpec = tween(delayMillis = delay, durationMillis = duration),
+        label = "scrollbarAlpha"
     )
 
     drawWithContent {

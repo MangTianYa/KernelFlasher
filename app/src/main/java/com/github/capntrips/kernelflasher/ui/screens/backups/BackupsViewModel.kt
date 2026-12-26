@@ -2,6 +2,7 @@ package com.github.capntrips.kernelflasher.ui.screens.backups
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.runtime.MutableState
@@ -82,11 +83,12 @@ class BackupsViewModel(
     fun refresh(context: Context) {
         val oldDir = context.getExternalFilesDir(null)
         val oldBackupsDir = File(oldDir, "backups")
-        @Deprecated("Backup migration will be removed in the first stable release")
-        _needsMigration.value = oldBackupsDir.exists() && oldBackupsDir.listFiles()?.size!! > 0
+        @Suppress("DEPRECATION")
+        _needsMigration.value = oldBackupsDir.exists() && oldBackupsDir.listFiles()?.isNotEmpty() == true
         @SuppressLint("SdCardPath")
         val externalDir = File("/sdcard/KernelFlasher")
         val backupsDir = fileSystemManager.getFile("$externalDir/backups")
+        val loaded = linkedMapOf<String, Backup>()
         if (backupsDir.exists()) {
             val children = backupsDir.listFiles()
             if (children != null) {
@@ -96,11 +98,13 @@ class BackupsViewModel(
                     }
                     val jsonFile = child.getChildFile("backup.json")
                     if (jsonFile.exists()) {
-                        _backups[child.name] = Json.decodeFromString(jsonFile.readText())
+                        loaded[child.name] = Json.decodeFromString(jsonFile.readText())
                     }
                 }
             }
         }
+        _backups.clear()
+        _backups.putAll(loaded)
     }
 
     private fun launch(block: suspend () -> Unit) {
@@ -111,7 +115,7 @@ class BackupsViewModel(
             } catch (e: Exception) {
                 withContext (Dispatchers.Main) {
                     Log.e(TAG, e.message, e)
-                    navController.navigate("error/${e.message}") {
+                    navController.navigate("error/${Uri.encode(e.message ?: "Unknown error")}") {
                         popUpTo("main")
                     }
                 }
@@ -159,12 +163,13 @@ class BackupsViewModel(
     fun saveLog(context: Context) {
         launch {
             val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd--HH-mm"))
-            val log = File("/sdcard/Download/restore-log--$now.log")
-            log.writeText(restoreOutput.joinToString("\n"))
+            val logPath = "/sdcard/Download/restore-log--$now.log"
+            val log = fileSystemManager.getFile(logPath)
+            log.outputStream().use { it.write(restoreOutput.joinToString("\n").toByteArray(Charsets.UTF_8)) }
             if (log.exists()) {
-                log(context, "Saved restore log to $log")
+                log(context, "Saved restore log to $logPath")
             } else {
-                log(context, "Failed to save $log", shouldThrow = true)
+                log(context, "Failed to save $logPath", shouldThrow = true)
             }
         }
     }
