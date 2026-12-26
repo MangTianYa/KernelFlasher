@@ -43,11 +43,11 @@ jobs:
         run: |
           KEYSTORE_FILE="${RUNNER_TEMP}/release.jks"
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n')" >> "$GITHUB_ENV"
           else
             EPHEMERAL_PASS="kernelflasher-ci-release"
             keytool -genkeypair -v \
